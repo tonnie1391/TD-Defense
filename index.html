@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#111827">
+    <meta name="description" content="Game web chạy trên điện thoại và máy tính.">
+    <title>Game của tôi</title>
+    <link rel="stylesheet" href="assets/css/style.css">
+  </head>
+  <body>
+    <main class="page">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="Trang chủ">🎮 Game của tôi</a>
+        <span class="device-note">Chơi trên điện thoại hoặc máy tính</span>
+      </header>
+
+      <section class="game-card" aria-labelledby="game-title">
+        <div class="hud"><span>❤️ <b id="lives">20</b></span><span>🪙 <b id="gold">300</b></span><span>🌊 Wave <b id="wave">0</b></span><button id="wave-button" class="button button-primary" type="button">Bắt đầu wave</button><button id="save-button" class="button button-secondary" type="button">Lưu kỷ lục</button></div>
+        <canvas id="battlefield" aria-label="Chiến trường thủ thành; chạm ô trống để đặt trụ"></canvas>
+        <p id="status" class="status" role="status">Chạm ô trống để chọn trụ xây; chạm trụ đã đặt để xem thông số và kỹ năng.</p>
+      </section>
+      <footer>Prototype thủ thành · ngũ hành tương khắc có ảnh hưởng sát thương.</footer>
+    </main>
+    <dialog id="build-dialog" class="game-dialog" aria-labelledby="build-title">
+      <div class="dialog-heading"><div><p class="eyebrow">14 MÔN PHÁI · 5 HỆ</p><h2 id="build-title">Chọn trụ để xây</h2></div><button class="close-button" data-close="build-dialog" aria-label="Đóng">×</button></div>
+      <div id="tower-list" class="tower-list"></div>
+    </dialog>
+    <dialog id="tower-dialog" class="game-dialog" aria-labelledby="detail-title">
+      <div class="dialog-heading"><div><p class="eyebrow">CHI TIẾT TRỤ</p><h2 id="detail-title">Thông tin trụ</h2></div><button class="close-button" data-close="tower-dialog" aria-label="Đóng">×</button></div>
+      <div id="tower-stats" class="tower-stats"></div>
+      <p class="eyebrow skill-heading">TÙY BIẾN COOLDOWN</p>
+      <div id="skill-controls" class="skill-controls"></div>
+    </dialog>
+    <script src="assets/js/config.js"></script>
+    <script src="assets/js/game.js"></script>
+  </body>
+</html>

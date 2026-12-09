@@ -1,0 +1,169 @@
+(() => {
+  const elements = ["Kim", "Mộc", "Thủy", "Hỏa", "Thổ"];
+  const colors = { Kim: "#f4d36f", "Mộc": "#72d99a", "Thủy": "#70c5ff", "Hỏa": "#ff8175", "Thổ": "#c6a4ff" };
+  // 14 slot mẫu. Tên môn phái/chiêu thức sẽ thay theo danh sách phiên bản game bạn chọn.
+  let towers = elements.flatMap((element, ei) => Array.from({ length: ei === 4 ? 2 : 3 }, (_, n) => {
+    const id = `${element.toUpperCase()}-${String(n + 1).padStart(2, "0")}`;
+    return {
+    id, element, label: `${element} ${n + 1}`, cost: 90 + n * 35,
+    damage: 17 + n * 7, defense: 8 + ei * 2 + n * 3, range: 125 + n * 9, rate: 1.25 - n * .12,
+    skills: [
+      { id: `${id}-ACTIVE`, name: "Tuyệt kỹ", element, isDamage: true, type: "active", effect: "single", damage: 2, cd: 8 + n * 2 },
+      { id: `${id}-PASSIVE`, name: "Tâm pháp", element, isDamage: false, type: "passive", effect: "damageBuff", buffType: "damageMultiplier", buffValue: 1.35, cd: 12 },
+      { id: `${id}-TALISMAN`, name: "Bùa chú", element, isDamage: true, type: "talisman", effect: "area", damage: 1.2, cd: 18 + ei }
+    ]
+  };
+  })));
+  const canvas = document.querySelector("#battlefield"), ctx = canvas.getContext("2d");
+  const state = { gold: 300, lives: 20, wave: 0, running: false, selected: null, towers: [], enemies: [], shots: [], last: performance.now(), spawn: 0, spawned: 0, total: 0 };
+  const path = [{x:0,y:.48},{x:.18,y:.48},{x:.18,y:.24},{x:.42,y:.24},{x:.42,y:.72},{x:.69,y:.72},{x:.69,y:.42},{x:.9,y:.42},{x:1,y:.5}];
+  const pads = [{x:.1,y:.2},{x:.29,y:.45},{x:.33,y:.12},{x:.53,y:.16},{x:.55,y:.5},{x:.83,y:.2},{x:.83,y:.72},{x:.09,y:.82},{x:.29,y:.86},{x:.51,y:.88},{x:.91,y:.83}];
+  const relation = { Kim: "Mộc", Mộc: "Thổ", Thổ: "Thủy", Thủy: "Hỏa", Hỏa: "Kim" }; // Ngũ hành tương khắc
+  const list = document.querySelector("#tower-list");
+  const buildDialog = document.querySelector("#build-dialog"), towerDialog = document.querySelector("#tower-dialog");
+  let buildPad = null;
+  function renderTowerChoices() {
+    list.replaceChildren();
+    towers.forEach((tower) => {
+      const button = document.createElement("button"); button.className = "tower-choice"; button.type = "button";
+      const title = document.createElement("strong"); title.textContent = tower.label;
+      const meta = document.createElement("small"); meta.textContent = `${tower.cost} 🪙 · ATK ${tower.damage}`;
+      button.append(title, meta); button.style.borderTop = `3px solid ${colors[tower.element]}`;
+      button.addEventListener("click", () => buildTower(tower)); list.append(button);
+    });
+  }
+  renderTowerChoices();
+  function loadGameConfig() {
+    const api = window.GAME_CONFIG?.SHEETS_API_URL;
+    if (!api) return;
+    const callback = `gameConfig_${Date.now()}`, script = document.createElement("script");
+    window[callback] = (data) => {
+      if (Array.isArray(data?.towers) && Array.isArray(data?.skills)) {
+        const skillsByTower = new Map();
+        data.skills.forEach((raw) => {
+          const skill = { ...raw, id: String(raw.id), name: String(raw.name), element: String(raw.element), isDamage: raw.isDamage === true || String(raw.isDamage).toLowerCase() === "true", type: String(raw.type || "active").toLowerCase(), effect: String(raw.effect || "single"), damage: Number(raw.damage) || 1, buffType: String(raw.buffType || ""), buffValue: Number(raw.buffValue) || 1, cd: Math.max(1, Number(raw.cooldown) || 8) };
+          const group = skillsByTower.get(String(raw.towerId)) || []; group.push(skill); skillsByTower.set(String(raw.towerId), group);
+        });
+        const loaded = data.towers.map((raw) => ({ id: String(raw.id), label: String(raw.name), element: String(raw.element), damage: Number(raw.damage) || 0, defense: Number(raw.defense) || 0, range: Number(raw.range) || 100, rate: 1 / Math.max(.1, Number(raw.attackRate) || 1), cost: Number(raw.cost) || 0, skills: skillsByTower.get(String(raw.id)) || [] }));
+        towers = loaded; renderTowerChoices(); document.querySelector("#status").textContent = `Đã tải ${towers.length} trụ và ${data.skills.length} kỹ năng từ Google Sheets.`;
+      }
+      delete window[callback]; script.remove();
+    };
+    script.onerror = () => { document.querySelector("#status").textContent = "Không tải được cấu hình Sheets; đang dùng dữ liệu mẫu."; delete window[callback]; script.remove(); };
+    script.src = `${api}${api.includes("?") ? "&" : "?"}action=config&callback=${callback}`; document.body.append(script);
+  }
+  loadGameConfig();
+  document.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => document.getElementById(button.dataset.close).close()));
+  [buildDialog, towerDialog].forEach((dialog) => dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); }));
+
+  function resize() { const rect = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2); canvas.width = rect.width * dpr; canvas.height = rect.height * dpr; ctx.setTransform(canvas.width / 900, 0, 0, canvas.height / 450, 0, 0); }
+  new ResizeObserver(resize).observe(canvas); resize();
+  canvas.addEventListener("pointerdown", (event) => {
+    const rect = canvas.getBoundingClientRect(), x = (event.clientX - rect.left) / rect.width, y = (event.clientY - rect.top) / rect.height;
+    const idx = pads.findIndex((p) => Math.hypot(p.x - x, p.y - y) < .055);
+    if (idx < 0) return;
+    const placed = state.towers.find((t) => t.pad === idx);
+    if (placed) { showTower(placed); return; }
+    buildPad = idx;
+    buildDialog.showModal();
+  });
+  function buildTower(spec) {
+    if (state.gold < spec.cost) { buildDialog.close(); document.querySelector("#status").textContent = `Không đủ vàng để xây ${spec.label} (cần ${spec.cost}).`; return; }
+    state.gold -= spec.cost;
+    const tower = { ...spec, skills: spec.skills.map((skill) => ({ ...skill })), pad: buildPad, x: pads[buildPad].x, y: pads[buildPad].y, cooldown: 0, skillTimers: spec.skills.map(() => Math.random() * 2), buffs: {}, kills: 0 };
+    state.towers.push(tower); buildDialog.close(); showTower(tower); updateHud();
+    document.querySelector("#status").textContent = `${tower.label} đã được xây.`;
+  }
+  function showTower(t) {
+    document.querySelector("#detail-title").textContent = `${t.label} · hệ ${t.element}`;
+    const stats = document.querySelector("#tower-stats");
+    stats.replaceChildren();
+    [["Ngũ hành", t.element], ["Tấn công", `${t.damage} sát thương`], ["Phòng thủ", `${t.defense} giáp`], ["Tầm đánh", `${t.range} px`], ["Tốc độ đánh", `${(1 / t.rate).toFixed(2)} đòn/giây`], ["Giá xây", `${t.cost} vàng`], ["Hạ quái", String(t.kills)]].forEach(([label, value]) => {
+      const item = document.createElement("div"); item.className = "stat-tile";
+      const title = document.createElement("span"); title.textContent = label;
+      const amount = document.createElement("strong"); amount.textContent = value;
+      item.append(title, amount); stats.append(item);
+    });
+    const box = document.querySelector("#skill-controls"); box.replaceChildren();
+    t.skills.forEach((skill, i) => {
+      const row = document.createElement("label"); row.className = "skill-row";
+      const name = document.createElement("span");
+      const title = document.createElement("strong"); title.textContent = skill.name;
+      const description = document.createElement("small"); description.textContent = `${skill.type} · ${skill.isDamage ? `gây sát thương ${skill.element}` : "buff"}`;
+      name.append(title, description);
+      const input = document.createElement("input"); input.type = "range"; input.min = "1"; input.max = "90"; input.step = "1"; input.value = String(skill.cd);
+      const output = document.createElement("output"); output.textContent = `${skill.cd}s`;
+      input.addEventListener("input", () => { skill.cd = Number(input.value); output.textContent = `${skill.cd}s`; });
+      row.append(name, input, output); box.append(row);
+    });
+    towerDialog.showModal();
+  }
+  function updateHud() { document.querySelector("#gold").textContent = state.gold; document.querySelector("#lives").textContent = state.lives; document.querySelector("#wave").textContent = state.wave; }
+  document.querySelector("#wave-button").addEventListener("click", () => { if (state.running) return; state.wave++; state.running = true; state.spawned = 0; state.total = 7 + state.wave * 3; state.spawn = 0; updateHud(); document.querySelector("#wave-button").textContent = "Wave đang chạy…"; });
+  document.querySelector("#save-button").addEventListener("click", async () => {
+    const api = window.GAME_CONFIG?.SHEETS_API_URL;
+    if (!api) { document.querySelector("#status").textContent = "Hãy cấu hình Google Apps Script URL trong assets/js/config.js trước."; return; }
+    const name = window.prompt("Tên người chơi:"); if (!name?.trim()) return;
+    const body = new URLSearchParams({ action: "save", name: name.trim().slice(0, 40), score: String(state.wave) });
+    try { await fetch(api, { method: "POST", mode: "no-cors", body }); document.querySelector("#status").textContent = `Đã gửi kỷ lục wave ${state.wave} lên Google Sheets.`; }
+    catch { document.querySelector("#status").textContent = "Không gửi được kỷ lục. Hãy kiểm tra kết nối."; }
+  });
+
+  function enemyDamage(attacker, defender) { if (relation[attacker] === defender) return 1.3; if (relation[defender] === attacker) return .75; return 1; }
+  function spawnEnemy() { const el = elements[Math.floor(Math.random() * elements.length)]; state.enemies.push({ x: 0, y: .48, segment: 0, hp: 65 + state.wave * 15, max: 65 + state.wave * 15, speed: .1 + Math.random() * .025, element: el }); }
+  function moveEnemy(e, dt) {
+    let a = path[e.segment], b = path[e.segment + 1]; if (!b) return true;
+    const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1; const step = e.speed * dt;
+    e.x += dx / dist * step; e.y += dy / dist * step;
+    if (Math.hypot(b.x - e.x, b.y - e.y) < step + .002) { e.segment++; if (!path[e.segment + 1]) return true; }
+    return false;
+  }
+  function update(dt) {
+    if (state.running && !buildDialog.open && !towerDialog.open) {
+      state.spawn -= dt;
+      if (state.spawned < state.total && state.spawn <= 0) { spawnEnemy(); state.spawned++; state.spawn = .72; }
+      state.towers.forEach((t) => {
+        t.cooldown -= dt; t.skillTimers = t.skillTimers.map((v) => Math.max(0, v - dt));
+        Object.entries(t.buffs).forEach(([key, buff]) => { buff.remaining -= dt; if (buff.remaining <= 0) delete t.buffs[key]; });
+        t.skills.forEach((skill, i) => {
+          if (t.skillTimers[i] > 0) return;
+          const range = t.range * (t.buffs.rangeMultiplier?.value || 1);
+          const nearby = state.enemies.filter((e) => !e.dead && Math.hypot(e.x - t.x, e.y - t.y) * 450 < range);
+          if (!skill.isDamage) {
+            const key = skill.buffType || "damageMultiplier";
+            t.buffs[key] = { value: skill.buffValue || 1.2, remaining: 5 };
+            t.skillTimers[i] = skill.cd;
+            return;
+          }
+          const area = skill.effect === "area" || skill.type === "talisman";
+          const victims = area ? nearby.filter((e) => Math.hypot(e.x - t.x, e.y - t.y) * 450 < range * .7) : nearby.slice(0, 1);
+          if (!victims.length) return;
+          victims.forEach((enemy) => {
+            enemy.hp -= t.damage * skill.damage * enemyDamage(skill.element || t.element, enemy.element);
+            if (enemy.hp <= 0) { enemy.dead = true; state.gold += 12; t.kills++; }
+          });
+          t.skillTimers[i] = skill.cd;
+        });
+        if (t.cooldown <= 0) {
+          const range = t.range * (t.buffs.rangeMultiplier?.value || 1);
+          const target = state.enemies.filter((e) => Math.hypot(e.x - t.x, e.y - t.y) * 450 < range).sort((a,b) => b.segment - a.segment || b.x - a.x)[0];
+          if (target) { const multiplier = enemyDamage(t.element, target.element) * (t.buffs.damageMultiplier?.value || 1); target.hp -= t.damage * multiplier; t.cooldown = t.rate / (t.buffs.attackSpeedMultiplier?.value || 1); state.shots.push({x:t.x,y:t.y,tx:target.x,ty:target.y,color:colors[t.element],time:.13}); if (target.hp <= 0) { target.dead = true; t.kills++; state.gold += 12; } }
+        }
+      });
+      state.enemies = state.enemies.filter((e) => { if(e.dead) return false; if(moveEnemy(e,dt)){state.lives--; updateHud(); return false;} return true; });
+      if (state.spawned >= state.total && state.enemies.length === 0) { state.running = false; state.gold += 50; document.querySelector("#wave-button").textContent = "Bắt đầu wave"; document.querySelector("#status").textContent = `Vượt wave ${state.wave}! +50 vàng.`; updateHud(); }
+    }
+    state.shots = state.shots.filter((s) => (s.time -= dt) > 0);
+  }
+  function draw() {
+    ctx.clearRect(0,0,900,450); ctx.fillStyle="#13251f"; ctx.fillRect(0,0,900,450);
+    ctx.strokeStyle="#ffffff09"; ctx.lineWidth=1; for(let x=0;x<900;x+=45){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,450);ctx.stroke();} for(let y=0;y<450;y+=45){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(900,y);ctx.stroke();}
+    ctx.beginPath(); path.forEach((p,i)=>{const x=p.x*900,y=p.y*450;i?ctx.lineTo(x,y):ctx.moveTo(x,y)}); ctx.strokeStyle="#7b6744"; ctx.lineWidth=42; ctx.lineCap="round";ctx.lineJoin="round";ctx.stroke();ctx.strokeStyle="#d7bf82";ctx.lineWidth=2;ctx.setLineDash([9,13]);ctx.stroke();ctx.setLineDash([]);
+    pads.forEach((p,i)=>{ctx.beginPath();ctx.arc(p.x*900,p.y*450,19,0,Math.PI*2);ctx.fillStyle=state.towers.some(t=>t.pad===i)?"#ffffff12":"#ffffff20";ctx.fill();ctx.strokeStyle="#ffffff55";ctx.setLineDash([3,4]);ctx.stroke();ctx.setLineDash([]);});
+    state.towers.forEach((t)=>{ctx.beginPath();ctx.arc(t.x*900,t.y*450,17,0,Math.PI*2);ctx.fillStyle=colors[t.element];ctx.fill();ctx.strokeStyle="#111827";ctx.lineWidth=4;ctx.stroke();ctx.fillStyle="#172033";ctx.font="bold 12px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(t.element[0],t.x*900,t.y*450);});
+    state.enemies.forEach((e)=>{const x=e.x*900,y=e.y*450;ctx.beginPath();ctx.arc(x,y,12,0,Math.PI*2);ctx.fillStyle=colors[e.element];ctx.fill();ctx.fillStyle="#071019";ctx.fillRect(x-14,y-21,28,4);ctx.fillStyle="#76ed9b";ctx.fillRect(x-14,y-21,28*Math.max(0,e.hp/e.max),4);});
+    state.shots.forEach((s)=>{ctx.beginPath();ctx.moveTo(s.x*900,s.y*450);ctx.lineTo(s.tx*900,s.ty*450);ctx.strokeStyle=s.color;ctx.lineWidth=3;ctx.stroke();});
+  }
+  function frame(now) { const dt=Math.min((now-state.last)/1000,.05);state.last=now;update(dt);draw();requestAnimationFrame(frame); }
+  requestAnimationFrame(frame);
+})();
