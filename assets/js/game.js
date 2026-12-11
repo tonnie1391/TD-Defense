@@ -13,9 +13,9 @@
       { id: `${id}-TALISMAN`, name: "Bùa chú", element, isDamage: true, type: "talisman", effect: "area", damage: 1.2, cd: 18 + ei }
     ]
   };
-  })));
+  }));
   const canvas = document.querySelector("#battlefield"), ctx = canvas.getContext("2d");
-  const state = { gold: 300, lives: 20, wave: 0, running: false, selected: null, towers: [], enemies: [], shots: [], last: performance.now(), spawn: 0, spawned: 0, total: 0 };
+  const state = { gold: 300, lives: 20, wave: 0, running: false, selected: null, towers: [], enemies: [], shots: [], last: performance.now(), spawn: 0, spawned: 0, total: 0, turnstileToken: "", turnstileWidgetId: null };
   const path = [{x:0,y:.48},{x:.18,y:.48},{x:.18,y:.24},{x:.42,y:.24},{x:.42,y:.72},{x:.69,y:.72},{x:.69,y:.42},{x:.9,y:.42},{x:1,y:.5}];
   const pads = [{x:.1,y:.2},{x:.29,y:.45},{x:.33,y:.12},{x:.53,y:.16},{x:.55,y:.5},{x:.83,y:.2},{x:.83,y:.72},{x:.09,y:.82},{x:.29,y:.86},{x:.51,y:.88},{x:.91,y:.83}];
   const relation = { Kim: "Mộc", Mộc: "Thổ", Thổ: "Thủy", Thủy: "Hỏa", Hỏa: "Kim" }; // Ngũ hành tương khắc
@@ -53,6 +53,24 @@
     script.src = `${api}${api.includes("?") ? "&" : "?"}action=config&callback=${callback}`; document.body.append(script);
   }
   loadGameConfig();
+  function setupTurnstile() {
+    const siteKey = window.GAME_CONFIG?.TURNSTILE_SITE_KEY;
+    if (!siteKey) return;
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true; script.defer = true;
+    script.onload = () => {
+      if (!window.turnstile) return;
+      state.turnstileWidgetId = window.turnstile.render("#turnstile-widget", {
+        sitekey: siteKey,
+        callback: (token) => { state.turnstileToken = token; },
+        "expired-callback": () => { state.turnstileToken = ""; },
+        "error-callback": () => { state.turnstileToken = ""; }
+      });
+    };
+    document.head.append(script);
+  }
+  setupTurnstile();
   document.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => document.getElementById(button.dataset.close).close()));
   [buildDialog, towerDialog].forEach((dialog) => dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); }));
 
@@ -103,9 +121,15 @@
   document.querySelector("#save-button").addEventListener("click", async () => {
     const api = window.GAME_CONFIG?.SHEETS_API_URL;
     if (!api) { document.querySelector("#status").textContent = "Hãy cấu hình Google Apps Script URL trong assets/js/config.js trước."; return; }
+    if (!window.GAME_CONFIG?.TURNSTILE_SITE_KEY) { document.querySelector("#status").textContent = "Chưa bật chống spam: hãy cấu hình Turnstile site key trong assets/js/config.js."; return; }
+    if (!state.turnstileToken) { document.querySelector("#status").textContent = "Hãy hoàn tất xác minh Cloudflare Turnstile trước khi lưu."; return; }
     const name = window.prompt("Tên người chơi:"); if (!name?.trim()) return;
-    const body = new URLSearchParams({ action: "save", name: name.trim().slice(0, 40), score: String(state.wave) });
-    try { await fetch(api, { method: "POST", mode: "no-cors", body }); document.querySelector("#status").textContent = `Đã gửi kỷ lục wave ${state.wave} lên Google Sheets.`; }
+    const body = new URLSearchParams({ action: "save", name: name.trim().slice(0, 40), score: String(state.wave), turnstileToken: state.turnstileToken });
+    try {
+      await fetch(api, { method: "POST", mode: "no-cors", body }); state.turnstileToken = "";
+      if (window.turnstile && state.turnstileWidgetId !== null) window.turnstile.reset(state.turnstileWidgetId);
+      document.querySelector("#status").textContent = `Đã gửi yêu cầu lưu wave ${state.wave}; máy chủ chỉ ghi sau khi xác minh thành công.`;
+    }
     catch { document.querySelector("#status").textContent = "Không gửi được kỷ lục. Hãy kiểm tra kết nối."; }
   });
 
