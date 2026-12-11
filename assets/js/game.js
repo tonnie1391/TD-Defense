@@ -18,7 +18,7 @@
   const canvas = document.querySelector("#battlefield"), ctx = canvas.getContext("2d");
   const COLS = 18, ROWS = 9, CELL = 50;
   const state = { gold: 300, lives: 20, wave: 0, map: 1, running: false, selected: null, towers: [], enemies: [], shots: [], last: performance.now(), spawn: 0, spawned: 0, total: 0, turnstileToken: "", turnstileWidgetId: null };
-  let path = [], pads = [];
+  let path = [], pathKeys = new Set();
   function generateMap() {
     const cells = [{ c: 0, r: 2 + Math.floor(Math.random() * (ROWS - 4)) }];
     let c = 0, r = cells[0].r;
@@ -34,21 +34,7 @@
       }
     });
     path = cells.map(({ c: col, r: row }) => ({ c: col, r: row, x: (col + .5) / COLS, y: (row + .5) / ROWS }));
-    const pathKeys = new Set(cells.map(({ c: col, r: row }) => `${col},${row}`));
-    const padMap = new Map();
-    cells.forEach((cell, i) => {
-      [cells[i - 1], cells[i + 1]].filter(Boolean).forEach((neighbor) => {
-        const horizontal = neighbor.r === cell.r;
-        for (const side of [-1, 1]) for (let layer = 1; layer <= 3; layer++) {
-          const pc = cell.c + (horizontal ? 0 : side * layer);
-          const pr = cell.r + (horizontal ? side * layer : 0);
-          const key = `${pc},${pr}`;
-          if (pc < 0 || pc >= COLS || pr < 0 || pr >= ROWS || pathKeys.has(key)) continue;
-          padMap.set(key, { key, c: pc, r: pr, x: (pc + .5) / COLS, y: (pr + .5) / ROWS, layer });
-        }
-      });
-    });
-    pads = [...padMap.values()];
+    pathKeys = new Set(cells.map(({ c: col, r: row }) => `${col},${row}`));
   }
   generateMap();
   const relation = { Kim: "Mộc", Mộc: "Thổ", Thổ: "Thủy", Thủy: "Hỏa", Hỏa: "Kim" }; // Ngũ hành tương khắc
@@ -117,11 +103,13 @@
   canvas.addEventListener("pointerdown", (event) => {
     const rect = canvas.getBoundingClientRect(), x = (event.clientX - rect.left) / rect.width, y = (event.clientY - rect.top) / rect.height;
     const c = Math.floor(x * COLS), r = Math.floor(y * ROWS);
-    const pad = pads.find((p) => p.c === c && p.r === r);
-    if (!pad) return;
-    const placed = state.towers.find((t) => t.padKey === pad.key);
+    if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return;
+    const key = `${c},${r}`;
+    if (pathKeys.has(key)) { document.querySelector("#status").textContent = "Không thể xây trụ trên đường quái."; return; }
+    const cell = { key, c, r, x: (c + .5) / COLS, y: (r + .5) / ROWS };
+    const placed = state.towers.find((t) => t.padKey === key);
     if (placed) { showTower(placed); return; }
-    buildPad = pad;
+    buildPad = cell;
     buildDialog.showModal();
   });
   function buildTower(spec) {
@@ -160,7 +148,7 @@
   document.querySelector("#wave-button").addEventListener("click", () => { if (state.running) return; state.wave++; state.running = true; state.spawned = 0; state.total = 7 + state.wave * 3; state.spawn = 0; updateHud(); document.querySelector("#wave-button").textContent = "Wave đang chạy…"; });
   document.querySelector("#new-map-button").addEventListener("click", () => {
     buildDialog.close(); towerDialog.close(); state.map++; state.gold = 300; state.lives = 20; state.wave = 0; state.running = false; state.towers = []; state.enemies = []; state.shots = []; state.spawned = 0; state.total = 0;
-    generateMap(); updateHud(); document.querySelector("#wave-button").textContent = "Bắt đầu wave"; document.querySelector("#status").textContent = "Màn mới đã tạo: đường quái chỉ rẽ góc vuông. Ba lớp ô xây trụ nằm dọc hai bên.";
+    generateMap(); updateHud(); document.querySelector("#wave-button").textContent = "Bắt đầu wave"; document.querySelector("#status").textContent = "Màn mới đã tạo. Mọi ô không có đường quái đều xây được trụ.";
   });
   document.querySelector("#save-button").addEventListener("click", async () => {
     const api = window.GAME_CONFIG?.SHEETS_API_URL;
@@ -227,13 +215,6 @@
   function draw() {
     ctx.clearRect(0,0,900,450); ctx.fillStyle="#13251f"; ctx.fillRect(0,0,900,450);
     ctx.strokeStyle="#ffffff0d"; ctx.lineWidth=1; for(let x=0;x<=900;x+=CELL){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,450);ctx.stroke();} for(let y=0;y<=450;y+=CELL){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(900,y);ctx.stroke();}
-    pads.forEach((p)=>{
-      const occupied = state.towers.some(t=>t.padKey===p.key);
-      ctx.fillStyle = occupied ? "#ffffff13" : ["#ffffff25", "#ffffff1c", "#ffffff14"][p.layer - 1];
-      ctx.fillRect(p.c*CELL+4,p.r*CELL+4,CELL-8,CELL-8);
-      ctx.strokeStyle = occupied ? "#ffffff30" : "#ffffff45"; ctx.strokeRect(p.c*CELL+4,p.r*CELL+4,CELL-8,CELL-8);
-      if(!occupied){ctx.fillStyle="#ffffff70";ctx.font="11px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(String(p.layer),p.x*900,p.y*450);}
-    });
     ctx.beginPath(); path.forEach((p,i)=>{const x=p.x*900,y=p.y*450;i?ctx.lineTo(x,y):ctx.moveTo(x,y)}); ctx.strokeStyle="#7b6744"; ctx.lineWidth=40; ctx.lineCap="square";ctx.lineJoin="round";ctx.stroke();ctx.strokeStyle="#d7bf82";ctx.lineWidth=2;ctx.setLineDash([9,13]);ctx.stroke();ctx.setLineDash([]);
     ctx.fillStyle="#f7e5ae";ctx.font="bold 11px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText("VÀO",path[0].x*900,path[0].y*450);const end=path[path.length-1];ctx.fillText("RA",end.x*900,end.y*450);
     state.towers.forEach((t)=>{ctx.beginPath();ctx.arc(t.x*900,t.y*450,17,0,Math.PI*2);ctx.fillStyle=colors[t.element];ctx.fill();ctx.strokeStyle="#111827";ctx.lineWidth=4;ctx.stroke();ctx.fillStyle="#172033";ctx.font="bold 12px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(t.element[0],t.x*900,t.y*450);});
